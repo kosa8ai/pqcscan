@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pqcscan"
+version = "0.1.0"
+description = "Find quantum-vulnerable cryptography (RSA, ECDSA, ECDH, EdDSA, DH, X25519) and post-quantum use (ML-KEM, ML-DSA, SLH-DSA) in code, configs, keys and dependencies."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.9"
+authors = [{name = "kosa8", email = "contact@kosa8.com"}]
+keywords = ["post-quantum", "pqc", "cryptography", "ml-kem", "ml-dsa", "security", "sast", "sarif", "crypto-inventory", "cbom"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Security :: Cryptography",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/kosa8ai/pqcscan"
+Issues = "https://github.com/kosa8ai/pqcscan/issues"
+"Migration guide" = "https://docs.kosa8.com/guides/post-quantum-migration/"
+
+[project.scripts]
+pqcscan = "pqcscan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

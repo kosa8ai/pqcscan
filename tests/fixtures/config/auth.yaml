@@ -1,0 +1,6 @@
+jwt:
+  algorithm: RS256
+groups:
+  - admins
+kms:
+  key_spec: ECC_NIST_P256

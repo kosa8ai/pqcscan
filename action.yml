@@ -1,0 +1,71 @@
+name: "pqcscan: post-quantum crypto scan"
+description: "Find quantum-vulnerable cryptography (RSA, ECDSA, ECDH, EdDSA, DH, X25519) and post-quantum use (ML-KEM, ML-DSA) in your code."
+author: "kosa8"
+branding:
+  icon: "shield"
+  color: "purple"
+
+inputs:
+  path:
+    description: "Files or directories to scan, space-separated."
+    default: "."
+  fail-on:
+    description: "Fail the step on a quantum-vulnerable finding at this severity or above: high, medium, low, info or never."
+    default: "never"
+  skip-tests:
+    description: "Skip test files and test/fixture directories."
+    default: "true"
+  args:
+    description: "Extra pqcscan arguments, for example --exclude docs/* (no quotes; split on spaces)."
+    default: ""
+  sarif-file:
+    description: "Where to write the SARIF report."
+    default: "pqcscan.sarif"
+  upload-sarif:
+    description: "Upload the SARIF report to GitHub code scanning (needs security-events: write)."
+    default: "false"
+
+outputs:
+  sarif-file:
+    description: "Path of the SARIF report."
+    value: ${{ inputs.sarif-file }}
+  exit-code:
+    description: "pqcscan's exit code (1 when --fail-on was met)."
+    value: ${{ steps.scan.outputs.exit-code }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install pqcscan
+      shell: bash
+      run: python3 -m pip install --quiet --disable-pip-version-check "$GITHUB_ACTION_PATH"
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        PQ_PATHS: ${{ inputs.path }}
+        PQ_FAIL_ON: ${{ inputs.fail-on }}
+        PQ_SKIP_TESTS: ${{ inputs.skip-tests }}
+        PQ_ARGS: ${{ inputs.args }}
+        PQ_SARIF: ${{ inputs.sarif-file }}
+      run: |
+        set +e -f
+        extra=()
+        [ "$PQ_SKIP_TESTS" = "true" ] && extra+=(--skip-tests)
+        # shellcheck disable=SC2086
+        python3 -m pqcscan $PQ_PATHS --fail-on "$PQ_FAIL_ON" --sarif "$PQ_SARIF" --no-color "${extra[@]}" $PQ_ARGS
+        code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ "$code" -gt 1 ]; then exit "$code"; fi
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: pqcscan
+    - name: Enforce fail-on
+      if: ${{ steps.scan.outputs.exit-code == '1' }}
+      shell: bash
+      run: |
+        echo "::error::pqcscan found quantum-vulnerable cryptography at or above '${{ inputs.fail-on }}'."
+        exit 1
