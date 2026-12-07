@@ -27,8 +27,8 @@ What to do:
 ## Install
 
 ```sh
-pipx install pqcscan      # or: pip install pqcscan
-uvx pqcscan .             # run once without installing
+pipx install kosa8-pqcscan      # or: pip install kosa8-pqcscan
+uvx --from kosa8-pqcscan pqcscan .   # run once without installing
 ```
 
 Python 3.9 or newer. No other dependencies.
@@ -61,7 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kosa8ai/pqcscan@v0.1.0
+      - uses: kosa8ai/pqcscan@v1
         with:
           fail-on: high        # high | medium | low | info | never
           upload-sarif: true   # show findings in the Security tab
@@ -123,7 +123,7 @@ Symmetric crypto (AES, ChaCha20) and hashes (SHA-2, SHA-3) are not reported: Gro
 ```json
 {
   "tool": "pqcscan",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "scans": [{
     "root": "/path/to/repo",
     "summary": {"files_scanned": 36, "findings": 5, "by_category": {"vulnerable": 4, "pq": 1}, "vulnerable_by_severity": {"medium": 4}},

@@ -3,8 +3,8 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pqcscan"
-version = "0.1.0"
+name = "kosa8-pqcscan"
+version = "0.1.1"
 description = "Find quantum-vulnerable cryptography (RSA, ECDSA, ECDH, EdDSA, DH, X25519) and post-quantum use (ML-KEM, ML-DSA, SLH-DSA) in code, configs, keys and dependencies."
 readme = "README.md"
 license = {text = "Apache-2.0"}
