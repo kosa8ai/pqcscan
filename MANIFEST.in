@@ -1,0 +1,3 @@
+graft tests
+include action.yml
+global-exclude __pycache__ *.pyc
