@@ -42,11 +42,26 @@ pqcscan --skip-tests            # leave out tests, fixtures and testdata
 pqcscan --json > pqc.json       # machine-readable
 pqcscan --sarif pqc.sarif       # SARIF 2.1.0 for code scanning
 pqcscan --fail-on high          # exit 1 if a high-severity quantum-vulnerable finding exists
+pqcscan --fail-on vulnerable    # exit 1 on any quantum-vulnerable finding
+pqcscan --quiet                 # table only, no summary or next steps
 pqcscan --no-pq                 # only the quantum-vulnerable findings
 pqcscan --exclude 'docs/*'      # skip paths (repeatable)
 ```
 
-`--fail-on` takes `high`, `medium`, `low`, `info` or `never` (the default). Only quantum-vulnerable findings count toward it; post-quantum and hybrid findings are inventory.
+`--fail-on` decides the exit code for CI:
+
+| Value | Exit 1 when |
+|---|---|
+| `any` | any quantum-vulnerable finding, or a crypto library to review |
+| `vulnerable` | any quantum-vulnerable finding |
+| `high`, `medium`, `low`, `info` | a quantum-vulnerable finding at that severity or above |
+| `none` (or `never`, the default) | never |
+
+Post-quantum and hybrid findings are inventory and never fail a build.
+
+On a terminal, the table is followed by a short summary: quantum-vulnerable findings by algorithm, how many files they are in, and whether ML-KEM or ML-DSA is already used, plus two next steps (a signed report from `kosa8 cloud pqc scan owner/repo` on [kosa8 Cloud](https://kosa8.com/cloud), or a [post-quantum readiness review](https://kosa8.com/post-quantum-migration)). It is left out with `--quiet`, when output is piped or redirected, and always with `--json` and `--sarif -`.
+
+When `GITHUB_STEP_SUMMARY` is set (inside GitHub Actions), pqcscan also appends a Markdown summary to the job's summary page: totals, a table by algorithm, the quantum-vulnerable findings and the `--fail-on` result. `--no-step-summary` turns that off.
 
 ## GitHub Action
 
@@ -63,11 +78,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: kosa8ai/pqcscan@v1
         with:
-          fail-on: high        # high | medium | low | info | never
+          fail-on: vulnerable  # any | vulnerable | high | medium | low | info | none
           upload-sarif: true   # show findings in the Security tab
 ```
 
-Inputs: `path` (default `.`), `fail-on` (default `never`), `skip-tests` (default `true`), `args` (extra flags), `sarif-file` (default `pqcscan.sarif`), `upload-sarif` (default `false`). The action installs pqcscan from its own checkout, so it does not download anything from PyPI.
+Inputs: `path` (default `.`), `fail-on` (default `none`), `skip-tests` (default `true`), `args` (extra flags), `sarif-file` (default `pqcscan.sarif`), `upload-sarif` (default `false`), `step-summary` (default `true`: write a findings summary to the job page). Outputs: `sarif-file`, `exit-code`. The action installs pqcscan from its own checkout, so it does not download anything from PyPI.
 
 ## What it finds
 
@@ -118,12 +133,13 @@ Symmetric crypto (AES, ChaCha20) and hashes (SHA-2, SHA-3) are not reported: Gro
 
 ## Output formats
 
-`--json` prints:
+`--json` prints one JSON document and nothing else. `schema` names its shape: fields may be added within `kosa8.pqcscan.v1`, but none are renamed or removed.
 
 ```json
 {
+  "schema": "kosa8.pqcscan.v1",
   "tool": "pqcscan",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "scans": [{
     "root": "/path/to/repo",
     "summary": {"files_scanned": 36, "findings": 5, "by_category": {"vulnerable": 4, "pq": 1}, "vulnerable_by_severity": {"medium": 4}},

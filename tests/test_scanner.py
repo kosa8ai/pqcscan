@@ -226,6 +226,118 @@ class Cli(unittest.TestCase):
             self.assertGreaterEqual(r["locations"][0]["physicalLocation"]["region"]["startLine"], 1)
 
 
+class TTY(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class Funnel(unittest.TestCase):
+    def setUp(self):
+        self._env = os.environ.pop("GITHUB_STEP_SUMMARY", None)
+
+    def tearDown(self):
+        if self._env is not None:
+            os.environ["GITHUB_STEP_SUMMARY"] = self._env
+
+    def run_cli(self, *args, tty=False):
+        buf = TTY() if tty else io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(list(args))
+        return code, buf.getvalue()
+
+    def test_json_schema(self):
+        _, out = self.run_cli(os.path.join(FIX, "py"), "--json", tty=True)
+        doc = json.loads(out)
+        self.assertEqual(doc["schema"], "kosa8.pqcscan.v1")
+        self.assertEqual(list(doc)[:3], ["schema", "tool", "version"])
+
+    def test_summary_on_tty(self):
+        _, out = self.run_cli(os.path.join(FIX, "py"), "--no-color", tty=True)
+        self.assertIn("Summary", out)
+        self.assertRegex(out, r"\d+ quantum-vulnerable findings? in 1 file: ")
+        self.assertIn("ML-KEM in 1 file, ML-DSA in 1 file", out)
+        self.assertIn("kosa8 cloud pqc scan owner/repo", out)
+        self.assertIn("https://kosa8.com/cloud", out)
+        self.assertIn("https://kosa8.com/post-quantum-migration", out)
+
+    def test_summary_without_pq(self):
+        _, out = self.run_cli(os.path.join(FIX, "rb"), "--no-color", tty=True)
+        self.assertIn("no ML-KEM or ML-DSA found", out)
+
+    def test_summary_suppressed(self):
+        for args, tty in [(("--no-color", "--quiet"), True), (("--no-color", "-q"), True), (("--no-color",), False),
+                          (("--json",), True)]:
+            _, out = self.run_cli(os.path.join(FIX, "py"), *args, tty=tty)
+            self.assertNotIn("kosa8.com/cloud", out, args)
+            self.assertNotIn("Next steps", out, args)
+
+    def test_digest(self):
+        res = [scanner.scan(os.path.join(FIX, "py"))]
+        d = cli.digest(res)
+        vuln = [f for f in res[0].findings if f.category == "vulnerable"]
+        self.assertEqual(d["vulnerable"], len(vuln))
+        self.assertEqual(sum(n for _, n in d["by_algorithm"]), len(vuln))
+        self.assertEqual(d["files_affected"], len({f.file for f in vuln}))
+        self.assertEqual(d["pq_files"], {"ML-KEM": 1, "ML-DSA": 1})
+        d = cli.digest([scanner.scan(os.path.join(FIX, "config", "ssh_config_pq"))])
+        self.assertEqual((d["vulnerable"], d["pq_files"]["ML-KEM"]), (0, 1), "a hybrid KEM counts as ML-KEM")
+
+    def test_fail_on_levels(self):
+        py, pq, req = os.path.join(FIX, "py"), os.path.join(FIX, "py", "pq.py"), os.path.join(FIX, "manifests", "requirements.txt")
+        self.assertEqual(self.run_cli(py, "--fail-on", "vulnerable")[0], 1)
+        self.assertEqual(self.run_cli(py, "--fail-on", "any")[0], 1)
+        self.assertEqual(self.run_cli(py, "--fail-on", "none")[0], 0)
+        self.assertEqual(self.run_cli(pq, "--fail-on", "any")[0], 0, "post-quantum inventory never fails")
+        self.assertEqual(self.run_cli(pq, "--fail-on", "vulnerable")[0], 0)
+        self.assertEqual(self.run_cli(req, "--fail-on", "vulnerable")[0], 0, "a library to review is not vulnerable")
+        self.assertEqual(self.run_cli(req, "--fail-on", "any")[0], 1, "but it counts for any")
+
+    def test_step_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "summary.md")
+            os.environ["GITHUB_STEP_SUMMARY"] = path
+            try:
+                code, out = self.run_cli(os.path.join(FIX, "py"), "--json", "--fail-on", "vulnerable")
+                json.loads(out)  # stdout stays pure JSON
+                with open(path) as f:
+                    md = f.read()
+                self.run_cli(os.path.join(FIX, "py"), "--json", "--no-step-summary")
+                with open(path) as f:
+                    self.assertEqual(f.read(), md, "--no-step-summary writes nothing")
+            finally:
+                del os.environ["GITHUB_STEP_SUMMARY"]
+        self.assertEqual(code, 1)
+        self.assertIn("## pqcscan", md)
+        self.assertIn("| Algorithm | Findings |", md)
+        self.assertIn("fail-on `vulnerable`: **failed**", md)
+        self.assertIn("ML-KEM in 1 file", md)
+        self.assertNotIn("TEST-FIXTURE", md)
+
+    def test_no_step_summary_without_env(self):
+        with tempfile.TemporaryDirectory() as d:
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                self.run_cli(os.path.join(FIX, "py"), "--no-color")
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(os.listdir(d), [])
+
+    def test_sarif_stdout(self):
+        _, out = self.run_cli(os.path.join(FIX, "py"), "--sarif", "-", tty=True)
+        self.assertEqual(json.loads(out)["version"], "2.1.0")
+
+    def test_action_exposes_inputs(self):
+        with open(os.path.join(os.path.dirname(HERE), "action.yml")) as f:
+            action = f.read()
+        for want in ("fail-on:", "step-summary:", "--no-step-summary", "--quiet", "upload-sarif:"):
+            self.assertIn(want, action)
+
+    def test_version_matches(self):
+        with open(os.path.join(os.path.dirname(HERE), "pyproject.toml")) as f:
+            self.assertIn('version = "%s"' % cli.__version__, f.read())
+
+
 class EndToEnd(unittest.TestCase):
     def test_module_entrypoint(self):
         env = dict(os.environ, PYTHONPATH=SRC, NO_COLOR="1")

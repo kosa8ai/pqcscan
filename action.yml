@@ -10,8 +10,8 @@ inputs:
     description: "Files or directories to scan, space-separated."
     default: "."
   fail-on:
-    description: "Fail the step on a quantum-vulnerable finding at this severity or above: high, medium, low, info or never."
-    default: "never"
+    description: "When to fail the step: any (a quantum-vulnerable or to-review finding), vulnerable (any quantum-vulnerable finding), high, medium, low or info (a quantum-vulnerable finding at that severity or above), or none (never)."
+    default: "none"
   skip-tests:
     description: "Skip test files and test/fixture directories."
     default: "true"
@@ -24,6 +24,9 @@ inputs:
   upload-sarif:
     description: "Upload the SARIF report to GitHub code scanning (needs security-events: write)."
     default: "false"
+  step-summary:
+    description: "Write a findings summary to the job's step summary page."
+    default: "true"
 
 outputs:
   sarif-file:
@@ -48,12 +51,14 @@ runs:
         PQ_SKIP_TESTS: ${{ inputs.skip-tests }}
         PQ_ARGS: ${{ inputs.args }}
         PQ_SARIF: ${{ inputs.sarif-file }}
+        PQ_STEP_SUMMARY: ${{ inputs.step-summary }}
       run: |
         set +e -f
         extra=()
         [ "$PQ_SKIP_TESTS" = "true" ] && extra+=(--skip-tests)
+        [ "$PQ_STEP_SUMMARY" = "true" ] || extra+=(--no-step-summary)
         # shellcheck disable=SC2086
-        python3 -m pqcscan $PQ_PATHS --fail-on "$PQ_FAIL_ON" --sarif "$PQ_SARIF" --no-color "${extra[@]}" $PQ_ARGS
+        python3 -m pqcscan $PQ_PATHS --fail-on "$PQ_FAIL_ON" --sarif "$PQ_SARIF" --no-color --quiet "${extra[@]}" $PQ_ARGS
         code=$?
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         if [ "$code" -gt 1 ]; then exit "$code"; fi
@@ -66,6 +71,8 @@ runs:
     - name: Enforce fail-on
       if: ${{ steps.scan.outputs.exit-code == '1' }}
       shell: bash
+      env:
+        PQ_FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        echo "::error::pqcscan found quantum-vulnerable cryptography at or above '${{ inputs.fail-on }}'."
+        echo "::error::pqcscan: findings met fail-on '$PQ_FAIL_ON'."
         exit 1

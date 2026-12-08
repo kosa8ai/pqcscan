@@ -1,6 +1,6 @@
 # Copyright 2026 kosa8
 # SPDX-License-Identifier: Apache-2.0
-"""Command line: pqcscan [PATH ...] [--json | --sarif FILE] [--fail-on LEVEL]."""
+"""Command line: pqcscan [PATH ...] [--json] [--sarif FILE] [--fail-on LEVEL] [--quiet]."""
 import argparse
 import json
 import os
@@ -13,12 +13,15 @@ from .scanner import scan, DEFAULT_MAX_BYTES
 INFO_URI = "https://github.com/kosa8ai/pqcscan"
 GUIDE_URI = "https://docs.kosa8.com/guides/post-quantum-migration/"
 SARIF_LEVEL = {"high": "error", "medium": "warning", "low": "note", "info": "note"}
-FAIL_LEVELS = ("high", "medium", "low", "info", "never")
+FAIL_LEVELS = ("any", "vulnerable", "high", "medium", "low", "info", "none", "never")
+JSON_SCHEMA = "kosa8.pqcscan.v1"
+CLOUD_URI = "https://kosa8.com/cloud"
+REVIEW_URI = "https://kosa8.com/post-quantum-migration"
 
 
 def to_json(results):
     return {
-        "tool": "pqcscan", "version": __version__,
+        "schema": JSON_SCHEMA, "tool": "pqcscan", "version": __version__,
         "scans": [{"root": r.root, "summary": r.summary(), "findings": [f.as_dict() for f in r.findings]} for r in results],
     }
 
@@ -97,9 +100,94 @@ def to_table(results, stream, color):
         stream.write(c("Migration guide: %s\n" % GUIDE_URI, "dim"))
 
 
+def digest(results):
+    """Totals across all scans: quantum-vulnerable findings by algorithm, files affected, ML-KEM / ML-DSA seen."""
+    by_alg, files, pq = {}, set(), {"ML-KEM": set(), "ML-DSA": set()}
+    vulnerable = 0
+    for r in results:
+        for f in r.findings:
+            key = (r.root, f.file)
+            if f.category == R.VULNERABLE:
+                vulnerable += 1
+                by_alg[f.algorithm] = by_alg.get(f.algorithm, 0) + 1
+                files.add(key)
+            elif f.category in (R.PQ, R.HYBRID):
+                alg = f.algorithm.upper()
+                if "ML-KEM" in alg or f.category == R.HYBRID:
+                    pq["ML-KEM"].add(key)
+                if "ML-DSA" in alg:
+                    pq["ML-DSA"].add(key)
+    return {
+        "vulnerable": vulnerable,
+        "by_algorithm": sorted(by_alg.items(), key=lambda kv: (-kv[1], kv[0])),
+        "files_affected": len(files),
+        "files_scanned": sum(r.files_scanned for r in results),
+        "pq_files": {k: len(v) for k, v in pq.items()},
+    }
+
+
+def _pq_line(d):
+    found = ["%s in %d file%s" % (k, n, "" if n == 1 else "s") for k, n in d["pq_files"].items() if n]
+    return ", ".join(found) if found else "no ML-KEM or ML-DSA found"
+
+
+def to_summary(results, stream, color):
+    """Short wrap-up after the table, with two next steps. Only shown on a terminal."""
+    c = _color(color)
+    d = digest(results)
+    stream.write(c("\nSummary\n", "bold"))
+    if d["vulnerable"]:
+        algs = ", ".join("%s %d" % kv for kv in d["by_algorithm"][:6])
+        more = len(d["by_algorithm"]) - 6
+        if more > 0:
+            algs += ", +%d more algorithms" % more
+        stream.write("  %d quantum-vulnerable finding%s in %d file%s: %s\n" % (
+            d["vulnerable"], "" if d["vulnerable"] == 1 else "s",
+            d["files_affected"], "" if d["files_affected"] == 1 else "s", algs))
+    else:
+        stream.write("  No quantum-vulnerable findings.\n")
+    stream.write("  Post-quantum: %s\n" % _pq_line(d))
+    stream.write(c("\nNext steps\n", "bold"))
+    stream.write("  - Get a signed report on kosa8 Cloud: kosa8 cloud pqc scan owner/repo  (%s)\n" % CLOUD_URI)
+    stream.write("  - Book a post-quantum readiness review: %s\n" % REVIEW_URI)
+    stream.write(c("  (hide this with --quiet)\n", "dim"))
+
+
+def to_step_summary(results, stream, fail_on, failed):
+    """Markdown for $GITHUB_STEP_SUMMARY."""
+    d = digest(results)
+    stream.write("## pqcscan: post-quantum crypto scan\n\n")
+    stream.write("%d files scanned. **%d quantum-vulnerable finding%s** in %d file%s. Post-quantum: %s.\n\n" % (
+        d["files_scanned"], d["vulnerable"], "" if d["vulnerable"] == 1 else "s",
+        d["files_affected"], "" if d["files_affected"] == 1 else "s", _pq_line(d)))
+    if d["by_algorithm"]:
+        stream.write("| Algorithm | Findings |\n|---|---:|\n")
+        for alg, n in d["by_algorithm"]:
+            stream.write("| %s | %d |\n" % (alg.replace("|", "\\|"), n))
+        stream.write("\n")
+    rows = [(r, f) for r in results for f in r.findings if f.category == R.VULNERABLE]
+    if rows:
+        stream.write("<details><summary>Findings</summary>\n\n| Severity | Location | Algorithm |\n|---|---|---|\n")
+        for _, f in rows[:50]:
+            stream.write("| %s | `%s:%d` | %s |\n" % (f.severity, f.file.replace("|", "\\|"), f.line, f.algorithm.replace("|", "\\|")))
+        if len(rows) > 50:
+            stream.write("\n%d more in the SARIF or JSON output.\n" % (len(rows) - 50))
+        stream.write("\n</details>\n\n")
+    if fail_on not in ("never", "none"):
+        stream.write("fail-on `%s`: %s\n\n" % (fail_on, "**failed**" if failed else "passed"))
+    stream.write("Next steps: a signed report on [kosa8 Cloud](%s) (`kosa8 cloud pqc scan owner/repo`), "
+                 "or a [post-quantum readiness review](%s).\n" % (CLOUD_URI, REVIEW_URI))
+
+
 def should_fail(results, level):
-    if level == "never":
+    """any: a quantum-vulnerable or to-review finding. vulnerable: a quantum-vulnerable finding.
+    high/medium/low/info: a quantum-vulnerable finding at that severity or above. none/never: never."""
+    if level in ("never", "none"):
         return False
+    if level == "any":
+        return any(f.category in (R.VULNERABLE, R.UNKNOWN) for r in results for f in r.findings)
+    if level == "vulnerable":
+        level = "info"
     limit = R.SEVERITIES.index(level)
     return any(f.category == R.VULNERABLE and R.SEVERITIES.index(f.severity) <= limit for r in results for f in r.findings)
 
@@ -109,8 +197,12 @@ def main(argv=None):
     p.add_argument("paths", nargs="*", default=["."], help="files or directories to scan (default: .)")
     p.add_argument("--json", action="store_true", help="print JSON")
     p.add_argument("--sarif", metavar="FILE", help="write SARIF 2.1.0 to FILE ('-' for stdout)")
-    p.add_argument("--fail-on", choices=FAIL_LEVELS, default="never",
-                   help="exit 1 when a quantum-vulnerable finding at this severity or above exists (default: never)")
+    p.add_argument("--fail-on", choices=FAIL_LEVELS, default="never", metavar="LEVEL",
+                   help="exit 1 when: any (a quantum-vulnerable or to-review finding), vulnerable (a quantum-vulnerable "
+                        "finding), high|medium|low|info (a quantum-vulnerable finding at that severity or above), "
+                        "none|never (never; the default)")
+    p.add_argument("-q", "--quiet", action="store_true", help="leave out the summary and next steps after the table")
+    p.add_argument("--no-step-summary", action="store_true", help="do not write to $GITHUB_STEP_SUMMARY")
     p.add_argument("--skip-tests", action="store_true", help="skip test files and test/fixture directories")
     p.add_argument("--no-pq", action="store_true", help="report quantum-vulnerable findings only")
     p.add_argument("--no-gitignore", action="store_true", help="do not apply .gitignore")
@@ -134,11 +226,23 @@ def main(argv=None):
         else:
             with open(a.sarif, "w") as f:
                 f.write(doc + "\n")
+    failed = should_fail(results, a.fail_on)
     if a.json:
         sys.stdout.write(json.dumps(to_json(results), indent=2) + "\n")
     elif a.sarif != "-":
-        to_table(results, sys.stdout, color=not a.no_color and sys.stdout.isatty() and not os.environ.get("NO_COLOR"))
-    return 1 if should_fail(results, a.fail_on) else 0
+        tty = sys.stdout.isatty()
+        color = not a.no_color and tty and not os.environ.get("NO_COLOR")
+        to_table(results, sys.stdout, color=color)
+        if tty and not a.quiet:
+            to_summary(results, sys.stdout, color=color)
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step_summary and not a.no_step_summary:
+        try:
+            with open(step_summary, "a") as f:
+                to_step_summary(results, f, a.fail_on, failed)
+        except OSError as e:
+            sys.stderr.write("pqcscan: could not write the step summary: %s\n" % e)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
