@@ -122,6 +122,15 @@ class Pem(unittest.TestCase):
             self.assertNotIn("TEST-FIXTURE", f.snippet)
 
 
+def setUpModule():
+    # The fixture under ignored/ is excluded by .gitignore (that is what the
+    # tests check), so it is never committed: write it here.
+    d = os.path.join(FIX, "ignored")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "should_not_scan.py"), "w") as f:
+        f.write("k = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n")
+
+
 class Noise(unittest.TestCase):
     def test_skips(self):
         res = scanner.scan(FIX)
