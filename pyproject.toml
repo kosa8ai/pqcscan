@@ -24,9 +24,11 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/kosa8ai/pqcscan"
+Homepage = "https://kosa8.com/"
+Source = "https://github.com/kosa8ai/pqcscan"
+Documentation = "https://docs.kosa8.com/guides/post-quantum-migration/"
 Issues = "https://github.com/kosa8ai/pqcscan/issues"
-"Migration guide" = "https://docs.kosa8.com/guides/post-quantum-migration/"
+"Migration review" = "https://kosa8.com/post-quantum-migration/"
 
 [project.scripts]
 pqcscan = "pqcscan.cli:main"
