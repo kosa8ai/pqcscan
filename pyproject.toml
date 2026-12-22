@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kosa8-pqcscan"
-version = "0.2.0"
+version = "0.2.1"
 description = "Find quantum-vulnerable cryptography (RSA, ECDSA, ECDH, EdDSA, DH, X25519) and post-quantum use (ML-KEM, ML-DSA, SLH-DSA) in code, configs, keys and dependencies."
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -24,7 +24,8 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/kosa8ai/pqcscan"
+Homepage = "https://kosa8.com/post-quantum-migration/"
+Source = "https://github.com/kosa8ai/pqcscan"
 Issues = "https://github.com/kosa8ai/pqcscan/issues"
 "Migration guide" = "https://docs.kosa8.com/guides/post-quantum-migration/"
 
